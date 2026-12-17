@@ -1,0 +1,298 @@
+name: snipe-it
+tags:
+- user
+description: 'Open-source IT asset management: track hardware, software, accessories and consumables with checkout, audits, labels and reporti'
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: 0.6.8
+  ecosystem_realm:
+    from_version: 0.6.8
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    link: $core.vs.variables.$realm_ingress_ipv4
+    kind: resource
+resources:
+  $core.compute.nodes:
+    snipe_it_node:
+      name: snipe-it
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $snipe-it.imports.$var_default_cores:value
+      ram: $snipe-it.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 10
+          image: "{{ images.snipe_it }}"
+          label: root
+        - size: $core.vs.variables.$snipe_it_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    snipe_it_realm_ingress_ipv4:
+      name: snipe_it_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    snipe_it_realm_public_scheme:
+      name: snipe_it_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    snipe_it_realm_public_record:
+      name: snipe_it_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags:
+      - user
+    snipe_it_data_disk_size:
+      name: snipe_it_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    snipe_it_realm_ingress_ipv4:
+      name: snipe_it_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$snipe_it_realm_ingress_ipv4:uuid
+      value: $snipe-it.imports.$var_realm_ingress_ipv4:value
+    snipe_it_realm_public_scheme:
+      name: snipe_it_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$snipe_it_realm_public_scheme:uuid
+      value: https
+    snipe_it_realm_public_record:
+      name: snipe_it_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$snipe_it_realm_public_record:uuid
+      value: snipe-it
+    snipe_it_data_disk_size:
+      name: snipe-it data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$snipe_it_data_disk_size:uuid
+  $core.config.configs:
+    snipe_it_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/snipe-it/snipe-it.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$snipe_it_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        # Never call run.sh unguarded here: it holds every command back until
+        # bootstrap.sh has succeeded, so on the first delivery this would block
+        # the config's convergence for the whole first boot (mariadb + the
+        # migrations) and hold the node and the other configs behind it.
+        # Before the marker bootstrap's own migrate step refreshes the config
+        # cache anyway; after it, refresh and restart.
+        command: "[ -e /var/lib/exordos/elementizer/snipe-it.bootstrap-done ] && runuser -u app -- env HOME=/var/lib/app USER=app LOGNAME=app /usr/local/libexec/elementizer/snipe-it/run.sh . php artisan config:cache || true; systemctl restart 'exordos_srv_snipe-it-*'"
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain for this Snipe-IT instance; null means no external domain.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Laravel environment.
+          APP_ENV=production
+          # Public base URL used in links and setup validation; the address the realm publishes (same as EXORDOS_PUBLIC_URL, below).
+          # Laravel debug mode; keep false in production.
+          APP_DEBUG=false
+          # Image library: gd or imagick.
+          IMAGE_LIB=gd
+          # Default locale.
+          APP_LOCALE=en
+          # Maximum rows per listing page.
+          MAX_RESULTS=500
+          # Application timezone (TZ identifier).
+          APP_TIMEZONE=UTC
+          # Database driver; 'mariadb' makes spatie backups use mariadb-dump.
+          DB_CONNECTION=mariadb
+          # Mark session cookies Secure; keep true behind the realm's HTTPS ingress.
+          SECURE_COOKIES=true
+          # Comma-separated trusted proxy addresses for X-Forwarded-* headers; the realm's ingress, which forwards every request.
+          APP_TRUSTED_PROXIES='{$core.vs.variables.$snipe_it_realm_ingress_ipv4:value}'
+          # The forwarded headers to trust from that proxy (snipe-it trusts none unless listed here).
+          APP_TRUSTED_HEADERS='HEADER_X_FORWARDED_FOR,HEADER_X_FORWARDED_PROTO,HEADER_X_FORWARDED_PORT,HEADER_X_FORWARDED_PREFIX'
+          # Host validation follows APP_URL's host; set APP_ALLOW_INSECURE_HOSTS=true to also serve a deployer's own domain.
+          # Switched off (the plan's dependencies): Outgoing SMTP mail.
+          MAIL_MAILER=log
+          # Switched off (the plan's dependencies): Redis/Memcached for cache, sessions or queue.
+          # CACHE_DRIVER: left unset - off without it.
+          # SESSION_DRIVER: left unset - off without it.
+          # QUEUE_CONNECTION: left unset - off without it.
+          # Switched off (the plan's dependencies): S3-compatible object storage for uploads.
+          # PRIVATE_FILESYSTEM_DISK: left unset - off without it.
+          # PUBLIC_FILESYSTEM_DISK: left unset - off without it.
+          # Switched off (the plan's dependencies): Google Maps location maps.
+          # GOOGLE_MAPS_API: left unset - off without it.
+          # Switched off (the plan's dependencies): Rollbar error reporting.
+          # ROLLBAR_TOKEN: left unset - off without it.
+          DB_HOST='127.0.0.1'
+          DB_PORT='3306'
+          DB_DATABASE='app'
+          DB_PASSWORD='{$core.secret.passwords.$snipe_it_mysql_password:value}'
+          DB_USERNAME='app'
+          # Where spatie's backup finds mariadb-dump (the app default /usr/local/bin is wrong for the package).
+          DB_DUMP_PATH='/usr/bin'
+          APP_KEY='{$core.secret.passwords.$snipe_it_secret_app_key:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$snipe_it_realm_public_scheme:value}://{$core.dns.domains.records.$snipe_it_dns:full_name}'
+          # Snipe-IT's own base URL: the same published address.
+          APP_URL='{$core.vs.variables.$snipe_it_realm_public_scheme:value}://{$core.dns.domains.records.$snipe_it_dns:full_name}'
+          "
+    snipe_it_mysql_sql:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/mysql/elementizer.sql
+      target:
+        kind: node
+        node: $core.compute.nodes.$snipe_it_node:uuid
+      owner: root
+      group: root
+      mode: '0600'
+      on_change:
+        kind: shell
+        command: if systemctl is-active --quiet mariadb; then mariadb < /etc/mysql/elementizer.sql; fi
+      body:
+        kind: text
+        content: |
+          f"
+          CREATE DATABASE IF NOT EXISTS app;
+          CREATE USER IF NOT EXISTS 'app'@'localhost' IDENTIFIED BY '{$core.secret.passwords.$snipe_it_mysql_password:value}';
+          CREATE USER IF NOT EXISTS 'app'@'127.0.0.1' IDENTIFIED BY '{$core.secret.passwords.$snipe_it_mysql_password:value}';
+          ALTER USER 'app'@'localhost' IDENTIFIED BY '{$core.secret.passwords.$snipe_it_mysql_password:value}';
+          ALTER USER 'app'@'127.0.0.1' IDENTIFIED BY '{$core.secret.passwords.$snipe_it_mysql_password:value}';
+          GRANT ALL PRIVILEGES ON app.* TO 'app'@'localhost', 'app'@'127.0.0.1';
+          "
+  $core.em.services:
+    snipe_it_php_fpm:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: snipe-it-php-fpm
+      path: /usr/local/libexec/elementizer/snipe-it/run.sh . php-fpm -F -y /etc/exordos-php/php-fpm.conf
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$snipe_it_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+    snipe_it_nginx:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: snipe-it-nginx
+      path: /usr/local/libexec/elementizer/snipe-it/run.sh . nginx -c /etc/exordos-php/nginx.conf
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$snipe_it_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+    snipe_it_scheduler:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: snipe-it-scheduler
+      path: /usr/local/libexec/elementizer/snipe-it/run.sh . php artisan schedule:work
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$snipe_it_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $snipe-it.imports.$core_lb.backend_pools:
+    snipe_it_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $snipe-it.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$snipe_it_node:default_network:ipv4
+        port: 8080
+        weight: 1
+  $core.dns.domains.records:
+    snipe_it_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$snipe_it_realm_public_record:value
+        address: $core.vs.variables.$snipe_it_realm_ingress_ipv4:value
+  $snipe-it.imports.$core_lb.vhosts:
+    snipe_it_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $snipe-it.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$snipe_it_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$snipe_it_http.routes:
+    snipe_it_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$snipe_it_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$snipe_it_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    snipe_it_mysql_password:
+      name: snipe_it_mysql_password
+      description: snipe-it mariadb password
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    snipe_it_secret_app_key:
+      name: snipe_it_secret_app_key
+      description: snipe-it APP_KEY
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      default_length: 32
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+exports:
+  var_snipe_it_realm_ingress_ipv4:
+    link: $core.vs.variables.$snipe_it_realm_ingress_ipv4
+  var_snipe_it_realm_public_scheme:
+    link: $core.vs.variables.$snipe_it_realm_public_scheme
+  var_snipe_it_realm_public_record:
+    link: $core.vs.variables.$snipe_it_realm_public_record
+  elementizer_publication_pool_snipe_it_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$snipe_it_ui_pool
