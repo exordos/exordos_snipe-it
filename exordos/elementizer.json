@@ -3,7 +3,7 @@
   "element_name": "snipe-it",
   "element_version": "8.8.5",
   "plan": {
-    "element_description": "Open-source IT asset management: track hardware, software, accessories and consumables with checkout, audits, labels and reporti",
+    "element_description": "Open-source IT asset management: track hardware, software, accessories and consumables with checkout, audits, labels and reporting.",
     "source_path": ".",
     "variables": {
       "domain": {
